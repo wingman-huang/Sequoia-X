@@ -11,6 +11,7 @@ from sequoia_x.core.logger import get_logger
 from sequoia_x.data.engine import DataEngine
 from sequoia_x.data.providers.base import ProviderError
 from sequoia_x.data.selection import select_daily_engine
+from sequoia_x.notify.dingtalk import DingTalkNotifier
 from sequoia_x.notify.feishu import FeishuNotifier
 from sequoia_x.strategy.base import BaseStrategy
 from sequoia_x.strategy.high_tight_flag import HighTightFlagStrategy
@@ -24,12 +25,16 @@ from sequoia_x.strategy.uptrend_limit_down import UptrendLimitDownStrategy
 logger = get_logger(__name__)
 
 
-def _notify(strategy: BaseStrategy, notifier: FeishuNotifier) -> None:
+def _notify(
+    strategy: BaseStrategy,
+    notifiers: list[FeishuNotifier | DingTalkNotifier],
+) -> None:
     name = type(strategy).__name__
     selected = strategy.run()
     logger.info("%s 选出 %d 只股票", name, len(selected))
     if selected:
-        notifier.send(symbols=selected, strategy_name=name, webhook_key=strategy.webhook_key)
+        for notifier in notifiers:
+            notifier.send(symbols=selected, strategy_name=name, webhook_key=strategy.webhook_key)
 
 
 def _run_daily(settings: Settings) -> None:
@@ -41,16 +46,25 @@ def _run_daily(settings: Settings) -> None:
         market_error = exc
 
     if engine is not None:
-        notifier = FeishuNotifier(settings, engine=engine)
+        notifiers: list[FeishuNotifier | DingTalkNotifier] = []
+        if settings.feishu_webhook_url or settings.strategy_webhooks:
+            notifiers.append(FeishuNotifier(settings, engine=engine))
+        if settings.dingtalk_webhook_url or settings.dingtalk_strategy_webhooks:
+            notifiers.append(DingTalkNotifier(settings, engine=engine))
         for strategy in (
             MaVolumeStrategy, TurtleTradeStrategy, HighTightFlagStrategy,
             LimitUpShakeoutStrategy, UptrendLimitDownStrategy, RpsBreakoutStrategy,
         ):
-            _notify(strategy(engine=engine, settings=settings), notifier)
+            _notify(strategy(engine=engine, settings=settings), notifiers)
 
+    notifiers = []
+    if settings.feishu_webhook_url or settings.strategy_webhooks:
+        notifiers.append(FeishuNotifier(settings, engine=engine, show_market_source=False))
+    if settings.dingtalk_webhook_url or settings.dingtalk_strategy_webhooks:
+        notifiers.append(DingTalkNotifier(settings, engine=engine, show_market_source=False))
     _notify(
         PrivatePlacementStrategy(engine=engine, settings=settings),
-        FeishuNotifier(settings, engine=engine, show_market_source=False),
+        notifiers,
     )
     if market_error is not None:
         raise market_error
@@ -61,7 +75,11 @@ def main() -> None:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--backfill", action="store_true", help="回填指定行情源的历史日 K")
     modes.add_argument("--sync-only", action="store_true", help="仅更新指定行情源的数据库")
-    parser.add_argument("--data-provider", choices=DATA_PROVIDERS, help="覆盖回填或仅同步时的行情源")
+    parser.add_argument(
+        "--data-provider",
+        choices=DATA_PROVIDERS,
+        help="覆盖回填或仅同步时的行情源",
+    )
     args = parser.parse_args()
     if args.data_provider is not None and not (args.backfill or args.sync_only):
         parser.error("--data-provider 只能和 --backfill 或 --sync-only 一起使用")

@@ -1,6 +1,7 @@
 """配置管理属性测试。"""
 
 import os
+
 import pytest
 from hypothesis import given, settings as h_settings, HealthCheck
 from hypothesis import strategies as st
@@ -21,20 +22,36 @@ def test_env_overrides_default(db_path: str, monkeypatch) -> None:
     assert s.db_path == db_path
 
 
-# Feature: sequoia-x-v2, Property 2: 缺失必填字段触发 ValidationError
-def test_missing_required_field_raises() -> None:
-    """属性 2：缺少 feishu_webhook_url 时，实例化 Settings 应抛出 ValidationError。"""
-    import os
+# Feature: sequoia-x-v2, Property 2: 通知配置为可选
+def test_missing_notification_fields_are_optional(monkeypatch) -> None:
+    """属性 2：不配置通知平台时，Settings 应允许用于同步等无通知模式。"""
     from sequoia_x.core.config import Settings
-    # 确保环境变量中没有该字段
-    env_backup = os.environ.pop("FEISHU_WEBHOOK_URL", None)
-    try:
-        with pytest.raises(ValidationError) as exc_info:
-            Settings(_env_file=None)
-        assert "feishu_webhook_url" in str(exc_info.value).lower()
-    finally:
-        if env_backup is not None:
-            os.environ["FEISHU_WEBHOOK_URL"] = env_backup
+
+    monkeypatch.delenv("FEISHU_WEBHOOK_URL", raising=False)
+    monkeypatch.delenv("DINGTALK_WEBHOOK_URL", raising=False)
+    for key in list(os.environ):
+        if key.upper().startswith(("STRATEGY_WEBHOOK_", "DINGTALK_WEBHOOK_")):
+            monkeypatch.delenv(key, raising=False)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.feishu_webhook_url == ""
+    assert settings.dingtalk_webhook_url == ""
+
+
+def test_dingtalk_strategy_webhook_without_default_is_valid(monkeypatch) -> None:
+    from sequoia_x.core.config import Settings
+
+    monkeypatch.setenv(
+        "DINGTALK_WEBHOOK_TURTLE",
+        "https://example.invalid/dingtalk-turtle",
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert settings.dingtalk_strategy_webhooks["turtle"] == (
+        "https://example.invalid/dingtalk-turtle"
+    )
 
 
 def test_provider_config_selects_separate_databases(tmp_path, monkeypatch) -> None:

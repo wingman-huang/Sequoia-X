@@ -6,7 +6,6 @@ from typing import Literal, get_args
 from pydantic import Field, PositiveInt, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 DataProvider = Literal["baostock", "akshare", "tushare", "tickflow"]
 DATA_PROVIDERS = get_args(DataProvider)
 BAOSTOCK_DB_PATH = "data/sequoia_v2.db"
@@ -22,8 +21,11 @@ class Settings(BaseSettings):
     data_run_timeout_seconds: PositiveInt = 600
     data_min_daily_coverage: float = Field(default=0.9, gt=0, le=1)
     tushare_token: SecretStr | None = None
-    feishu_webhook_url: str = Field(repr=False)
+    feishu_webhook_url: str = Field(default="", repr=False)
     strategy_webhooks: dict[str, str] = Field(default_factory=dict, repr=False)
+    dingtalk_webhook_url: str = Field(default="", repr=False)
+    dingtalk_secret: SecretStr | None = Field(default=None, repr=False)
+    dingtalk_strategy_webhooks: dict[str, str] = Field(default_factory=dict, repr=False)
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -70,7 +72,6 @@ class Settings(BaseSettings):
     @classmethod
     def settings_customise_sources(cls, settings_cls, **kwargs):  # type: ignore[override]
         """扩展配置源，支持从环境变量中扫描 STRATEGY_WEBHOOK_ 前缀的键。"""
-        from pydantic_settings import EnvSettingsSource
         import os
 
         sources = super().settings_customise_sources(settings_cls, **kwargs)
@@ -85,7 +86,6 @@ class Settings(BaseSettings):
 
         # 注入到初始化数据中（通过 init_kwargs source）
         if webhooks:
-            original_init = kwargs.get("init_settings")
             # 直接在 env 层注入，通过 model_post_init 处理
             os.environ.setdefault("_STRATEGY_WEBHOOKS_PARSED", "1")
             # 存储解析结果供 model_validator 使用
@@ -107,6 +107,14 @@ class Settings(BaseSettings):
         # 使用 object.__setattr__ 绕过 pydantic 的不可变保护
         object.__setattr__(self, "strategy_webhooks", webhooks)
 
+        dingtalk_prefix = "DINGTALK_WEBHOOK_"
+        dingtalk_webhooks: dict[str, str] = dict(self.dingtalk_strategy_webhooks)
+        for key, value in os.environ.items():
+            if key.upper().startswith(dingtalk_prefix) and key.upper() != "DINGTALK_WEBHOOK_URL":
+                strategy_key = key[len(dingtalk_prefix):].lower()
+                dingtalk_webhooks[strategy_key] = value
+        object.__setattr__(self, "dingtalk_strategy_webhooks", dingtalk_webhooks)
+
     def get_webhook_url(self, webhook_key: str) -> str:
         """
         根据 webhook_key 返回对应的 Webhook URL。
@@ -120,6 +128,12 @@ class Settings(BaseSettings):
             对应的 Webhook URL 字符串。
         """
         return self.strategy_webhooks.get(webhook_key.lower(), self.feishu_webhook_url)
+
+    def get_dingtalk_webhook_url(self, webhook_key: str) -> str:
+        """优先返回策略专属钉钉 Webhook，未配置时回退到默认钉钉机器人。"""
+        return self.dingtalk_strategy_webhooks.get(
+            webhook_key.lower(), self.dingtalk_webhook_url
+        )
 
 
 _settings: Settings | None = None

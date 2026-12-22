@@ -54,11 +54,11 @@ uv sync
 pip install .
 ```
 
-### 2. 配置行情源和飞书
+### 2. 配置行情源和通知机器人
 
 ```bash
 cp .env.example .env
-# 填写飞书 Webhook URL，再按需修改 DATA_PROVIDER
+# 填写飞书或钉钉 Webhook URL，再按需修改 DATA_PROVIDER
 ```
 
 | 行情源 | 设置 |
@@ -74,6 +74,13 @@ cp .env.example .env
 DATA_PROVIDER=tickflow
 DATA_PROVIDER_FALLBACKS='["baostock"]'
 ```
+
+通知支持飞书和钉钉机器人。飞书使用 `FEISHU_WEBHOOK_URL`，钉钉使用
+`DINGTALK_WEBHOOK_URL`；可同时配置，两个平台都会收到选股卡片。钉钉机器人开启
+加签时，再设置 `DINGTALK_SECRET`。
+
+策略专属通知可分别使用 `STRATEGY_WEBHOOK_<策略标识>` 和
+`DINGTALK_WEBHOOK_<策略标识>`，未配置的策略会回退到对应平台的默认 Webhook。
 
 ### 3. 首次回填历史数据
 
